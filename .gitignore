@@ -1,0 +1,15 @@
+# Database & SQLite
+*.sqlite
+*.sqlite3
+*.db
+/config/*.sqlite
+
+# Temporary & cache
+/scratch/
+*.log
+.DS_Store
+Thumbs.db
+
+# Environment & IDE
+.vscode/
+.idea/
