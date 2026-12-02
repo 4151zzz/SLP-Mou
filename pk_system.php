@@ -6,8 +6,8 @@ $canCreate = in_array($user['role'], ['admin', 'teacher', 'grade_head', 'head_di
 $type = $_GET['type'] ?? 'pk1';
 if (!isset(PK_FORMS[$type])) $type = 'pk1';
 
-// Fetch teachers for selecting advisor 2
-$teachers = $pdo->query("SELECT id, fullname, position FROM users WHERE role IN ('teacher','admin') ORDER BY fullname")->fetchAll();
+// Fetch saved teachers & custom advisors for suggestions/dropdowns
+$advisorSuggestions = get_all_teacher_suggestions($pdo);
 
 function next_doc_number(PDO $pdo, string $type): string
 {
@@ -20,9 +20,18 @@ function next_doc_number(PDO $pdo, string $type): string
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $back = 'pk_system.php?type=' . urlencode($_POST['pk_type'] ?? $type);
-    if (!csrf_check($_POST['csrf'] ?? null)) { flash('error', 'โทเค็นไม่ถูกต้อง'); header("Location: $back"); exit; }
-    if (!$canCreate) { http_response_code(403); exit('ไม่มีสิทธิ์'); }
     $action = $_POST['action'] ?? '';
+    if (!csrf_check($_POST['csrf'] ?? null)) {
+        if ($action === 'add_advisor_ajax') json_out(['ok' => false, 'message' => 'โทเค็นไม่ถูกต้อง'], 403);
+        flash('error', 'โทเค็นไม่ถูกต้อง'); header("Location: $back"); exit;
+    }
+    if (!$canCreate) {
+        if ($action === 'add_advisor_ajax') json_out(['ok' => false, 'message' => 'ไม่มีสิทธิ์'], 403);
+        http_response_code(403); exit('ไม่มีสิทธิ์');
+    }
+    if ($action === 'add_advisor_ajax') {
+        handle_advisor_ajax($pdo);
+    }
     try {
         if ($action === 'create') {
             $t = $_POST['pk_type'] ?? '';
@@ -41,10 +50,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $rows = [];
                     for ($i = 0; $i < count($dates); $i++) {
                         if (trim($acts[$i] ?? '') !== '') {
+                            $actTeacher = trim((string)($teachers_in[$i] ?? ''));
+                            if ($actTeacher !== '') save_custom_advisor($pdo, $actTeacher);
                             $rows[] = [
                                 'date' => $dates[$i] ?? '',
                                 'activity' => $acts[$i] ?? '',
-                                'teacher' => $teachers_in[$i] ?? '',
+                                'teacher' => $actTeacher,
                                 'score' => $scores[$i] ?? '',
                             ];
                         }
@@ -57,8 +68,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ssig = $def['student_sig'] ? valid_sig($_POST['student_sig'] ?? '') : null;
             $psig = $def['parent_sig'] ? valid_sig($_POST['parent_sig'] ?? '') : null;
             $submit = ($_POST['mode'] ?? '') === 'submit';
-            
-            $advisor2_id = !empty($_POST['advisor2_id']) ? (int)$_POST['advisor2_id'] : null;
+
+            $recorderName = trim($_POST['recorder_name'] ?? '');
+            if ($recorderName === '' && $user['role'] !== 'admin') {
+                $recorderName = trim((string)$user['fullname']);
+            }
+            $advisor2Name = trim($_POST['advisor2_name'] ?? '');
+            $advisor2User = $advisor2Name !== '' ? find_user_by_fullname($pdo, $advisor2Name) : null;
+            $advisor2_id = $advisor2User ? (int)$advisor2User['id'] : (!empty($_POST['advisor2_id']) ? (int)$_POST['advisor2_id'] : null);
+
+            save_custom_advisor($pdo, $recorderName);
+            save_custom_advisor($pdo, $advisor2Name);
+            if (!empty($data['statement_to_teacher'])) {
+                save_custom_advisor($pdo, $data['statement_to_teacher']);
+            }
+
+            $data['recorder_name'] = $recorderName;
+            $data['advisor1_name'] = $recorderName;
+            $data['advisor2_name'] = $advisor2Name;
+            $data['advisor2_id'] = $advisor2_id;
+
             $stitle = trim($_POST['student_title'] ?? '');
             $sno = trim($_POST['student_no'] ?? '');
 
@@ -97,7 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $def = PK_FORMS[$type];
-$st = $pdo->prepare('SELECT p.*, u.fullname recorder_name FROM pk_records p JOIN users u ON u.id=p.recorder_id WHERE pk_type=? ORDER BY p.id DESC LIMIT 200');
+$st = $pdo->prepare('SELECT p.*, u.fullname recorder_name, u2.fullname advisor2_user_name FROM pk_records p JOIN users u ON u.id=p.recorder_id LEFT JOIN users u2 ON u2.id=p.advisor2_id WHERE pk_type=? ORDER BY p.id DESC LIMIT 200');
 $st->execute([$type]);
 $rows = $st->fetchAll();
 $pageTitle = $def['title'] . ' - โรงเรียนสระหลวงพิทยาคม';
@@ -199,7 +228,7 @@ $inputCls = 'w-full border border-sky-200 bg-sky-50/30 focus:bg-white rounded-xl
             <tr>
               <td class="border border-sky-100 p-1.5"><input type="date" name="act_date[]" class="<?= $inputCls ?>"></td>
               <td class="border border-sky-100 p-1.5"><input type="text" name="act_detail[]" class="<?= $inputCls ?>" placeholder="กิจกรรม..."></td>
-              <td class="border border-sky-100 p-1.5"><input type="text" name="act_teacher[]" class="<?= $inputCls ?>" placeholder="ครู..."></td>
+              <td class="border border-sky-100 p-1.5"><input type="text" name="act_teacher[]" list="advisorDatalist" class="<?= $inputCls ?>" placeholder="ครู..."></td>
               <td class="border border-sky-100 p-1.5"><input type="text" name="act_score[]" class="<?= $inputCls ?>" placeholder="เช่น +5"></td>
               <td class="border border-sky-100 p-1.5 text-center"><button type="button" class="text-red-500 font-bold" onclick="this.closest('tr').remove()">✕</button></td>
             </tr>
@@ -239,7 +268,7 @@ $inputCls = 'w-full border border-sky-200 bg-sky-50/30 focus:bg-white rounded-xl
       <?php elseif ($ft === 'date'): ?>
         <input type="date" name="<?= $name ?>" value="<?= date('Y-m-d') ?>" class="<?= $inputCls ?>">
       <?php else: ?>
-        <input type="<?= $ft ?>" name="<?= $name ?>" value="<?= e($f['default'] ?? '') ?>" placeholder="<?= e($f['placeholder'] ?? '') ?>" class="<?= $inputCls ?>">
+        <input type="<?= $ft ?>" name="<?= $name ?>" <?= $k === 'statement_to_teacher' ? 'list="advisorDatalist"' : '' ?> value="<?= e($f['default'] ?? '') ?>" placeholder="<?= e($f['placeholder'] ?? '') ?>" class="<?= $inputCls ?>">
       <?php endif; ?>
     </div>
   <?php endif; endforeach; ?>
@@ -248,20 +277,29 @@ $inputCls = 'w-full border border-sky-200 bg-sky-50/30 focus:bg-white rounded-xl
   <div class="border-b border-sky-100 pb-2.5 pt-2">
     <h3 class="font-bold text-sky-900">3. ผู้ลงนามและลายมือชื่อ</h3>
   </div>
+  <?= render_advisor_datalist($advisorSuggestions) ?>
+  <?php $pkActionUrl = 'pk_system.php?type=' . urlencode($type); ?>
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-    <div>
-      <label class="block text-xs font-bold text-slate-600 uppercase mb-1">ครูผู้บันทึก</label>
-      <input type="text" readonly value="<?= e($user['fullname']) ?>" class="w-full border border-sky-100 rounded-xl px-3.5 py-2 text-sm bg-sky-50/60 text-slate-600">
-    </div>
-    <div>
-      <label class="block text-xs font-bold text-slate-600 uppercase mb-1">ครูที่ปรึกษาคนที่ 2 (ถ้ามี)</label>
-      <select name="advisor2_id" class="<?= $inputCls ?>">
-        <option value="">-- ไม่มี / เลือกครูที่ปรึกษาคนที่ 2 --</option>
-        <?php foreach ($teachers as $t): if ((int)$t['id'] === (int)$user['id']) continue; ?>
-        <option value="<?= $t['id'] ?>"><?= e($t['fullname']) ?> (<?= e($t['position']) ?>)</option>
-        <?php endforeach; ?>
-      </select>
-    </div>
+    <?= render_advisor_field(
+        'recorder_name',
+        'pk_recorder_name',
+        'ครูที่ปรึกษาคนที่ 1 / ครูผู้บันทึก',
+        ($user['role'] === 'admin') ? '' : (string)$user['fullname'],
+        'พิมพ์ชื่อ-สกุลครูผู้บันทึก / ครูที่ปรึกษา (เช่น ครูสมชาย ใจดี)',
+        $advisorSuggestions,
+        $inputCls,
+        $pkActionUrl
+    ) ?>
+    <?= render_advisor_field(
+        'advisor2_name',
+        'pk_advisor2_name',
+        'ครูที่ปรึกษาคนที่ 2 (ถ้ามี)',
+        '',
+        'พิมพ์ชื่อ-สกุลครูที่ปรึกษาคนที่ 2 (ถ้ามี)',
+        $advisorSuggestions,
+        $inputCls,
+        $pkActionUrl
+    ) ?>
   </div>
 
   <?php if ($def['student_sig'] || $def['parent_sig']): ?>
@@ -310,13 +348,20 @@ $inputCls = 'w-full border border-sky-200 bg-sky-50/30 focus:bg-white rounded-xl
       <?php foreach ($rows as $r):
         $own = $user['role'] === 'admin' || (int)$r['recorder_id'] === $user['id'];
         $needS = $def['student_sig'] && !$r['student_sig']; 
-        $needP = $def['parent_sig'] && !$r['parent_sig']; ?>
+        $needP = $def['parent_sig'] && !$r['parent_sig'];
+        $fd = json_decode($r['form_data'] ?? '{}', true) ?: [];
+        $recDisplay = array_key_exists('recorder_name', $fd)
+            ? trim((string)$fd['recorder_name'])
+            : trim((string)($r['recorder_name'] ?? ''));
+        $adv2Display = trim((string)($fd['advisor2_name'] ?? '')) ?: trim((string)($r['advisor2_user_name'] ?? ''));
+        $recList = array_values(array_filter([$recDisplay, $adv2Display], fn($v) => $v !== ''));
+      ?>
       <tr class="hover:bg-sky-50/40 transition">
         <td class="py-3.5 px-4 font-bold text-sky-700"><?= e($r['doc_number']) ?></td>
         <td class="py-3.5 px-3 text-slate-600"><?= e($r['student_code']) ?></td>
         <td class="py-3.5 px-3 font-semibold text-slate-800"><?= e(($r['student_title'] ? $r['student_title'] . ' ' : '') . $r['student_name']) ?></td>
         <td class="py-3.5 px-3 text-slate-600"><?= e($r['class_room']) ?></td>
-        <td class="py-3.5 px-3 text-slate-600"><?= e($r['recorder_name']) ?></td>
+        <td class="py-3.5 px-3 text-slate-600"><?= e($recList ? implode(' / ', $recList) : '-') ?></td>
         <td class="py-3.5 px-3"><?= status_badge(PK_STATUS, $r['status']) ?></td>
         <td class="py-3.5 px-5 text-right space-x-1.5 whitespace-nowrap">
           <a target="_blank" class="inline-flex items-center gap-1 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 px-3 py-1.5 rounded-xl text-xs font-semibold transition" href="print_view.php?type=pk&id=<?= $r['id'] ?>">
@@ -364,7 +409,7 @@ function addActRow() {
   tr.innerHTML = `
     <td class="border border-sky-100 p-1.5"><input type="date" name="act_date[]" class="w-full border border-sky-200 rounded-xl px-2 py-1 text-sm"></td>
     <td class="border border-sky-100 p-1.5"><input type="text" name="act_detail[]" class="w-full border border-sky-200 rounded-xl px-2 py-1 text-sm" placeholder="กิจกรรม..."></td>
-    <td class="border border-sky-100 p-1.5"><input type="text" name="act_teacher[]" class="w-full border border-sky-200 rounded-xl px-2 py-1 text-sm" placeholder="ครู..."></td>
+    <td class="border border-sky-100 p-1.5"><input type="text" name="act_teacher[]" list="advisorDatalist" class="w-full border border-sky-200 rounded-xl px-2 py-1 text-sm" placeholder="ครู..."></td>
     <td class="border border-sky-100 p-1.5"><input type="text" name="act_score[]" class="w-full border border-sky-200 rounded-xl px-2 py-1 text-sm" placeholder="เช่น +5"></td>
     <td class="border border-sky-100 p-1.5 text-center"><button type="button" class="text-red-500 font-bold" onclick="this.closest('tr').remove()">✕</button></td>
   `;

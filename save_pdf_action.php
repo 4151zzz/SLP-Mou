@@ -44,7 +44,7 @@ try {
             // Store in form_data['slot_sigs'][$slot]
             $formData['slot_sigs'][$slot] = [
                 'sig' => $sig,
-                'name' => $signerName ?: $user['fullname'],
+                'name' => $signerName !== '' ? $signerName : ($user['role'] === 'admin' ? '' : $user['fullname']),
                 'date' => date('Y-m-d'),
             ];
             $pdo->prepare("UPDATE {$table} SET form_data = ? WHERE id = ?")

@@ -63,3 +63,10 @@ CREATE TABLE IF NOT EXISTS pk_records (
   INDEX idx_pk_type_status (pk_type, status),
   INDEX idx_pk_student (student_code)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS custom_advisors (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  fullname VARCHAR(150) NOT NULL UNIQUE,
+  position VARCHAR(150) NOT NULL DEFAULT 'ครูที่ปรึกษา',
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

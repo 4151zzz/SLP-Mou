@@ -104,6 +104,82 @@ async function approveDoc(type, id) {
   }
 }
 
+// Add custom advisor/teacher via AJAX and populate combo input + dropdown lists
+async function addCustomAdvisorToField(targetInputId, actionUrl) {
+  const res = await Swal.fire({
+    title: 'เพิ่มรายชื่ออาจารย์ที่ปรึกษา / ครูผู้บันทึก',
+    html: `
+      <div class="text-left space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">ชื่อ-นามสกุล (พร้อมคำนำหน้า)</label>
+          <input id="swal_adv_name" class="w-full border border-sky-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-400" placeholder="เช่น นายสมชาย ใจดี หรือ ครูสมหญิง รักเรียน">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-600 mb-1">ตำแหน่ง (ถ้ามี)</label>
+          <input id="swal_adv_pos" class="w-full border border-sky-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-sky-400" value="ครูที่ปรึกษา" placeholder="เช่น ครู / ครูที่ปรึกษา">
+        </div>
+      </div>
+    `,
+    showCancelButton: true,
+    confirmButtonColor: '#0284c7',
+    confirmButtonText: '💾 บันทึกและใส่ในช่อง',
+    cancelButtonText: 'ยกเลิก',
+    preConfirm: () => {
+      const fullname = document.getElementById('swal_adv_name').value.trim();
+      const position = document.getElementById('swal_adv_pos').value.trim() || 'ครูที่ปรึกษา';
+      if (!fullname) {
+        Swal.showValidationMessage('กรุณากรอกชื่อ-สกุลอาจารย์');
+        return false;
+      }
+      return { fullname, position };
+    }
+  });
+  if (!res.isConfirmed || !res.value) return;
+
+  try {
+    const fd = new URLSearchParams();
+    fd.append('csrf', CSRF);
+    fd.append('action', 'add_advisor_ajax');
+    fd.append('fullname', res.value.fullname);
+    fd.append('position', res.value.position);
+
+    const r = await fetch(actionUrl || location.href, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+      body: fd.toString()
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      Swal.fire('ไม่สำเร็จ', j.message || 'ไม่สามารถบันทึกได้', 'error');
+      return;
+    }
+
+    const targetEl = document.getElementById(targetInputId);
+    if (targetEl) targetEl.value = j.fullname;
+
+    const dl = document.getElementById('advisorDatalist');
+    if (dl && ![...dl.options].some(o => o.value === j.fullname)) {
+      const opt = document.createElement('option');
+      opt.value = j.fullname;
+      dl.appendChild(opt);
+    }
+
+    document.querySelectorAll('select[data-advisor-picker]').forEach(sel => {
+      sel.classList.remove('hidden');
+      if (![...sel.options].some(o => o.value === j.fullname)) {
+        const opt = document.createElement('option');
+        opt.value = j.fullname;
+        opt.textContent = j.position ? `${j.fullname} (${j.position})` : j.fullname;
+        sel.appendChild(opt);
+      }
+    });
+
+    Swal.fire({icon: 'success', title: 'เพิ่มรายชื่อเรียบร้อย', text: `ใส่ชื่อ "${j.fullname}" แล้ว`, timer: 1200, showConfirmButton: false});
+  } catch (e) {
+    Swal.fire('ผิดพลาด', 'ไม่สามารถติดต่อเซิร์ฟเวอร์', 'error');
+  }
+}
+
 <?php if (!empty($_SESSION['flash'])): $fl = $_SESSION['flash']; unset($_SESSION['flash']); ?>
 Swal.fire({
   icon: <?= json_encode($fl['type']) ?>,

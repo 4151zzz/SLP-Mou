@@ -28,12 +28,29 @@ if (!$directMode && $type === 'mou') {
     $deputy_director = get_user($pdo, !empty($doc['deputy_director_id']) ? (int)$doc['deputy_director_id'] : null) ?: ($pdo->query("SELECT * FROM users WHERE role='deputy_director' LIMIT 1")->fetch() ?: null);
     $director = get_user($pdo, !empty($doc['director_id']) ? (int)$doc['director_id'] : null) ?: ($pdo->query("SELECT * FROM users WHERE role='director' LIMIT 1")->fetch() ?: null);
 
+    $adv1Resolved = resolve_signer_info(
+        $pdo,
+        $teacher,
+        $data['advisor1_name'] ?? ($data['recorder_name'] ?? ''),
+        array_key_exists('advisor1_name', $data) || array_key_exists('recorder_name', $data),
+        $data['advisor1_position'] ?? null,
+        'ครูที่ปรึกษา'
+    );
+    $adv2Resolved = resolve_signer_info(
+        $pdo,
+        $advisor2,
+        $data['advisor2_name'] ?? '',
+        array_key_exists('advisor2_name', $data),
+        $data['advisor2_position'] ?? null,
+        'ครูที่ปรึกษา'
+    );
+
     $signers = [
         'student' => ['sig' => $doc['student_sig'], 'name' => trim(($doc['student_title'] ?? '') . ' ' . $doc['student_name']), 'position' => 'นักเรียน'],
         'parent' => ['sig' => $doc['parent_sig'], 'name' => trim(($doc['parent_title'] ?? '') . ' ' . $doc['parent_name']), 'position' => 'ผู้ปกครอง'],
-        'recorder' => ['sig' => $teacher['signature_data'] ?? null, 'name' => $teacher['fullname'] ?? '', 'position' => $teacher['position'] ?? ''],
-        'advisor1' => ['sig' => $teacher['signature_data'] ?? null, 'name' => $teacher['fullname'] ?? '', 'position' => $teacher['position'] ?? ''],
-        'advisor2' => ['sig' => $advisor2['signature_data'] ?? null, 'name' => $advisor2['fullname'] ?? '', 'position' => $advisor2['position'] ?? ''],
+        'recorder' => $adv1Resolved,
+        'advisor1' => $adv1Resolved,
+        'advisor2' => $adv2Resolved,
         'grade_head' => ['sig' => $grade_head['signature_data'] ?? null, 'name' => $grade_head['fullname'] ?? '', 'position' => $grade_head['position'] ?? ''],
         'head_discipline' => ['sig' => $head_discipline['signature_data'] ?? null, 'name' => $head_discipline['fullname'] ?? '', 'position' => $head_discipline['position'] ?? ''],
         'head_affairs' => ['sig' => $head_affairs['signature_data'] ?? null, 'name' => $head_affairs['fullname'] ?? '', 'position' => $head_affairs['position'] ?? ''],
@@ -54,19 +71,36 @@ if (!$directMode && $type === 'mou') {
     $data = json_decode($doc['form_data'] ?? '{}', true) ?: [];
 
     $recorder = get_user($pdo, (int)$doc['recorder_id']);
-    $advisor2 = get_user($pdo, !empty($doc['advisor2_id']) ? (int)$doc['advisor2_id'] : null);
+    $advisor2 = get_user($pdo, !empty($doc['advisor2_id']) ? (int)$doc['advisor2_id'] : (!empty($data['advisor2_id']) ? (int)$data['advisor2_id'] : null));
     $grade_head = get_user($pdo, !empty($doc['grade_head_id']) ? (int)$doc['grade_head_id'] : null) ?: ($pdo->query("SELECT * FROM users WHERE role='grade_head' LIMIT 1")->fetch() ?: null);
     $head_discipline = get_user($pdo, !empty($doc['head_discipline_id']) ? (int)$doc['head_discipline_id'] : null) ?: ($pdo->query("SELECT * FROM users WHERE role='head_discipline' LIMIT 1")->fetch() ?: null);
     $head_affairs = get_user($pdo, !empty($doc['head_affairs_id']) ? (int)$doc['head_affairs_id'] : null) ?: ($pdo->query("SELECT * FROM users WHERE role='head_affairs' LIMIT 1")->fetch() ?: null);
     $deputy_director = get_user($pdo, !empty($doc['deputy_director_id']) ? (int)$doc['deputy_director_id'] : null) ?: ($pdo->query("SELECT * FROM users WHERE role='deputy_director' LIMIT 1")->fetch() ?: null);
     $director = get_user($pdo, !empty($doc['director_id']) ? (int)$doc['director_id'] : null) ?: ($pdo->query("SELECT * FROM users WHERE role='director' LIMIT 1")->fetch() ?: null);
 
+    $recResolved = resolve_signer_info(
+        $pdo,
+        $recorder,
+        $data['recorder_name'] ?? ($data['advisor1_name'] ?? ''),
+        array_key_exists('recorder_name', $data) || array_key_exists('advisor1_name', $data),
+        $data['recorder_position'] ?? null,
+        'ครูที่ปรึกษา'
+    );
+    $adv2Resolved = resolve_signer_info(
+        $pdo,
+        $advisor2,
+        $data['advisor2_name'] ?? '',
+        array_key_exists('advisor2_name', $data),
+        $data['advisor2_position'] ?? null,
+        'ครูที่ปรึกษา'
+    );
+
     $signers = [
         'student' => ['sig' => $doc['student_sig'], 'name' => trim(($doc['student_title'] ?? '') . ' ' . $doc['student_name']), 'position' => 'นักเรียน'],
         'parent' => ['sig' => $doc['parent_sig'], 'name' => trim(($data['parent_title'] ?? '') . ' ' . ($data['parent_name'] ?? ($data['pickup_parent_name'] ?? ''))), 'position' => 'ผู้ปกครอง'],
-        'recorder' => ['sig' => $recorder['signature_data'] ?? null, 'name' => $recorder['fullname'] ?? '', 'position' => $recorder['position'] ?? ''],
-        'advisor1' => ['sig' => $recorder['signature_data'] ?? null, 'name' => $recorder['fullname'] ?? '', 'position' => $recorder['position'] ?? ''],
-        'advisor2' => ['sig' => $advisor2['signature_data'] ?? null, 'name' => $advisor2['fullname'] ?? '', 'position' => $advisor2['position'] ?? ''],
+        'recorder' => $recResolved,
+        'advisor1' => $recResolved,
+        'advisor2' => $adv2Resolved,
         'grade_head' => ['sig' => $grade_head['signature_data'] ?? null, 'name' => $grade_head['fullname'] ?? '', 'position' => $grade_head['position'] ?? ''],
         'head_discipline' => ['sig' => $head_discipline['signature_data'] ?? null, 'name' => $head_discipline['fullname'] ?? '', 'position' => $head_discipline['position'] ?? ''],
         'head_affairs' => ['sig' => $head_affairs['signature_data'] ?? null, 'name' => !empty($head_affairs['fullname']) ? $head_affairs['fullname'] : 'นายสมภพ วัดพาน', 'position' => $head_affairs['position'] ?? 'หัวหน้ากลุ่มบริหารกิจการนักเรียน'],
@@ -83,9 +117,13 @@ if (!$directMode && $type === 'mou') {
     $reqFile = strtolower((string)($_GET['file'] ?? ($_GET['type'] ?? ($_GET['pk'] ?? ''))));
     $isPk12Direct = ($reqFile === 'pk12' || ($_GET['page'] ?? '') === 'pk12' || $selPage === 16);
 
+    $directTeacherSig = ($me && ($me['role'] ?? '') !== 'admin')
+        ? ['sig' => $me['signature_data'] ?? null, 'name' => $me['fullname'] ?? '', 'position' => $me['position'] ?? '']
+        : ['sig' => null, 'name' => '', 'position' => ''];
+
     $signers = [
-        'recorder' => ['sig' => $me['signature_data'] ?? null, 'name' => $me['fullname'] ?? '', 'position' => $me['position'] ?? ''],
-        'advisor1' => ['sig' => $me['signature_data'] ?? null, 'name' => $me['fullname'] ?? '', 'position' => $me['position'] ?? ''],
+        'recorder' => $directTeacherSig,
+        'advisor1' => $directTeacherSig,
         'head_affairs' => ['sig' => null, 'name' => 'นายสมภพ วัดพาน', 'position' => 'หัวหน้ากลุ่มบริหารกิจการนักเรียน'],
         'deputy_director' => ['sig' => null, 'name' => 'นายชิณ สละสุ่ม', 'position' => 'รองผู้อำนวยการกลุ่มบริหารกิจการนักเรียน'],
         'director' => ['sig' => null, 'name' => 'นางนิกูล ทองหน้าศาล', 'position' => 'ผู้อำนวยการโรงเรียนสระหลวงพิทยาคม'],
@@ -683,7 +721,7 @@ async function openSignatureActionModal(s, slotEl) {
         </div>
         <div>
           <label class="block text-xs font-semibold text-gray-600">ชื่อ-สกุลตัวบรรจง (ในวงเล็บใต้ลายเซ็น):</label>
-          <input id="signerNameInput" class="w-full border rounded p-1.5 text-sm" value="${s.name || (!isStudentOrParent ? CURRENT_USER.fullname : '')}">
+          <input id="signerNameInput" class="w-full border rounded p-1.5 text-sm" placeholder="พิมพ์ชื่อ-สกุลผู้ลงนาม" value="${(s.name || (!isStudentOrParent && CURRENT_USER.role !== 'admin' ? CURRENT_USER.fullname : '')).replace(/"/g, '&quot;')}">
         </div>
       </div>
     `,
@@ -850,7 +888,7 @@ async function addFreeSignature() {
     date_y: 0,
     sz: 16,
     sig: null,
-    name: CURRENT_USER.fullname
+    name: (CURRENT_USER.role !== 'admin') ? CURRENT_USER.fullname : ''
   };
   createSignatureSlot(s);
   if (!editMode) toggleEditMode();

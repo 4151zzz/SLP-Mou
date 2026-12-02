@@ -3,13 +3,22 @@ require __DIR__ . '/config/db.php';
 $user = require_login();
 $canCreate = in_array($user['role'], ['admin', 'teacher', 'grade_head', 'head_discipline'], true);
 
-// Fetch teacher list for selecting 2nd advisor
-$teachers = $pdo->query("SELECT id, fullname, position FROM users WHERE role IN ('teacher','admin') ORDER BY fullname")->fetchAll();
+// Fetch saved teachers & custom advisors for suggestions/dropdowns
+$advisorSuggestions = get_all_teacher_suggestions($pdo);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!csrf_check($_POST['csrf'] ?? null)) { flash('error', 'โทเค็นไม่ถูกต้อง'); header('Location: mou.php'); exit; }
-    if (!$canCreate) { http_response_code(403); exit('ไม่มีสิทธิ์'); }
     $action = $_POST['action'] ?? '';
+    if (!csrf_check($_POST['csrf'] ?? null)) {
+        if ($action === 'add_advisor_ajax') json_out(['ok' => false, 'message' => 'โทเค็นไม่ถูกต้อง'], 403);
+        flash('error', 'โทเค็นไม่ถูกต้อง'); header('Location: mou.php'); exit;
+    }
+    if (!$canCreate) {
+        if ($action === 'add_advisor_ajax') json_out(['ok' => false, 'message' => 'ไม่มีสิทธิ์'], 403);
+        http_response_code(403); exit('ไม่มีสิทธิ์');
+    }
+    if ($action === 'add_advisor_ajax') {
+        handle_advisor_ajax($pdo);
+    }
     try {
         if ($action === 'create') {
             $req = ['academic_year', 'student_code', 'student_name', 'class_room', 'parent_name', 'parent_phone'];
@@ -18,6 +27,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $ssig = valid_sig($_POST['student_sig'] ?? '');
             $psig = valid_sig($_POST['parent_sig'] ?? '');
+
+            $advisor1Name = trim($_POST['advisor1_name'] ?? '');
+            if ($advisor1Name === '' && $user['role'] !== 'admin') {
+                $advisor1Name = trim((string)$user['fullname']);
+            }
+            $advisor2Name = trim($_POST['advisor2_name'] ?? '');
+            $advisor2User = $advisor2Name !== '' ? find_user_by_fullname($pdo, $advisor2Name) : null;
+            $advisor2Id = $advisor2User ? (int)$advisor2User['id'] : (!empty($_POST['advisor2_id']) ? (int)$_POST['advisor2_id'] : null);
+
+            save_custom_advisor($pdo, $advisor1Name);
+            save_custom_advisor($pdo, $advisor2Name);
+
             $form = [
                 'doc_date' => $_POST['doc_date'] ?? date('Y-m-d'),
                 'student_title' => trim($_POST['student_title'] ?? ''),
@@ -25,7 +46,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'grade_level' => trim($_POST['grade_level'] ?? ''),
                 'room_no' => trim($_POST['room_no'] ?? ''),
                 'student_no' => trim($_POST['student_no'] ?? ''),
-                'advisor2_id' => !empty($_POST['advisor2_id']) ? (int)$_POST['advisor2_id'] : null,
+                'advisor1_name' => $advisor1Name,
+                'advisor2_name' => $advisor2Name,
+                'advisor2_id' => $advisor2Id,
             ];
             $status = ($ssig && $psig) ? 'pending_director' : 'pending_parent';
             $pdo->prepare('INSERT INTO mou_records (academic_year, student_code, student_title, student_name, class_room, student_no,
@@ -64,7 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     exit;
 }
 
-$rows = $pdo->query('SELECT m.*, u.fullname teacher_name FROM mou_records m JOIN users u ON u.id=m.teacher_id ORDER BY m.id DESC LIMIT 200')->fetchAll();
+$rows = $pdo->query('SELECT m.*, u.fullname teacher_name, u2.fullname advisor2_user_name FROM mou_records m JOIN users u ON u.id=m.teacher_id LEFT JOIN users u2 ON u2.id=m.advisor2_id ORDER BY m.id DESC LIMIT 200')->fetchAll();
 $pageTitle = 'บันทึกข้อตกลง MOU โรงเรียนสระหลวงพิทยาคม';
 include __DIR__ . '/includes/header.php';
 $thYear = (int)date('Y') + 543;
@@ -163,20 +186,28 @@ $inputCls = 'w-full border border-sky-200 bg-sky-50/30 focus:bg-white rounded-xl
     </div>
   </div>
 
+  <?= render_advisor_datalist($advisorSuggestions) ?>
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-    <div>
-      <label class="block text-xs font-bold text-slate-600 uppercase mb-1">ครูที่ปรึกษาคนที่ 1 (ผู้บันทึก)</label>
-      <input type="text" readonly value="<?= e($user['fullname']) ?>" class="w-full border border-sky-100 rounded-xl px-3.5 py-2 text-sm bg-sky-50/60 text-slate-600">
-    </div>
-    <div>
-      <label class="block text-xs font-bold text-slate-600 uppercase mb-1">ครูที่ปรึกษาคนที่ 2 (ถ้ามี)</label>
-      <select name="advisor2_id" class="<?= $inputCls ?>">
-        <option value="">-- เลือกครูที่ปรึกษาคนที่ 2 --</option>
-        <?php foreach ($teachers as $t): if ((int)$t['id'] === (int)$user['id']) continue; ?>
-        <option value="<?= $t['id'] ?>"><?= e($t['fullname']) ?> (<?= e($t['position']) ?>)</option>
-        <?php endforeach; ?>
-      </select>
-    </div>
+    <?= render_advisor_field(
+        'advisor1_name',
+        'mou_advisor1_name',
+        'ครูที่ปรึกษาคนที่ 1 (ผู้บันทึก)',
+        ($user['role'] === 'admin') ? '' : (string)$user['fullname'],
+        'พิมพ์ชื่อ-สกุลครูที่ปรึกษาคนที่ 1 (เช่น ครูสมชาย ใจดี)',
+        $advisorSuggestions,
+        $inputCls,
+        'mou.php'
+    ) ?>
+    <?= render_advisor_field(
+        'advisor2_name',
+        'mou_advisor2_name',
+        'ครูที่ปรึกษาคนที่ 2 (ถ้ามี)',
+        '',
+        'พิมพ์ชื่อ-สกุลครูที่ปรึกษาคนที่ 2 (ถ้ามี)',
+        $advisorSuggestions,
+        $inputCls,
+        'mou.php'
+    ) ?>
   </div>
 
   <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
@@ -216,14 +247,22 @@ $inputCls = 'w-full border border-sky-200 bg-sky-50/30 focus:bg-white rounded-xl
         </tr>
       </thead>
       <tbody class="divide-y divide-sky-50">
-      <?php foreach ($rows as $r): $own = $user['role'] === 'admin' || (int)$r['teacher_id'] === $user['id']; ?>
+      <?php foreach ($rows as $r):
+        $own = $user['role'] === 'admin' || (int)$r['teacher_id'] === $user['id'];
+        $fd = json_decode($r['form_data'] ?? '{}', true) ?: [];
+        $adv1Display = array_key_exists('advisor1_name', $fd)
+            ? trim((string)$fd['advisor1_name'])
+            : trim((string)($r['teacher_name'] ?? ''));
+        $adv2Display = trim((string)($fd['advisor2_name'] ?? '')) ?: trim((string)($r['advisor2_user_name'] ?? ''));
+        $advDisplayList = array_values(array_filter([$adv1Display, $adv2Display], fn($v) => $v !== ''));
+      ?>
       <tr class="hover:bg-sky-50/40 transition">
         <td class="py-3.5 px-4 font-medium text-sky-700"><?= e($r['academic_year']) ?></td>
         <td class="py-3.5 px-3 text-slate-600"><?= e($r['student_code']) ?></td>
         <td class="py-3.5 px-3 font-semibold text-slate-800"><?= e($r['student_title'] . ' ' . $r['student_name']) ?></td>
         <td class="py-3.5 px-3 text-slate-600"><?= e($r['class_room']) ?></td>
         <td class="py-3.5 px-3 text-slate-600"><?= e($r['parent_name']) ?></td>
-        <td class="py-3.5 px-3 text-slate-600"><?= e($r['teacher_name']) ?></td>
+        <td class="py-3.5 px-3 text-slate-600"><?= e($advDisplayList ? implode(' / ', $advDisplayList) : '-') ?></td>
         <td class="py-3.5 px-3"><?= status_badge(MOU_STATUS, $r['status']) ?></td>
         <td class="py-3.5 px-5 text-right space-x-1.5 whitespace-nowrap">
           <a target="_blank" class="inline-flex items-center gap-1 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 px-3 py-1.5 rounded-xl text-xs font-semibold transition" href="print_view.php?type=mou&id=<?= $r['id'] ?>">
